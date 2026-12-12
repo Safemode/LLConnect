@@ -185,7 +185,7 @@ private fun QueuedEntryCard(
         Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.Top) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "${entry.area.label.trimEnd('s')} · ${entry.vehicleName}",
+                    text = "${entry.area.singular} · ${entry.vehicleName}",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
