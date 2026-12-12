@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -26,6 +28,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -38,8 +41,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -143,23 +144,11 @@ fun ServerInfoScreen(
                         }
 
                         if (form.authMode == AuthMode.API_KEY) {
-                            OutlinedTextField(
-                                value = form.apiKey,
-                                onValueChange = { v -> viewModel.update { it.copy(apiKey = v) } },
-                                label = { Text("API key") },
-                                singleLine = true,
-                                visualTransformation = if (showSecret) VisualTransformation.None
-                                else PasswordVisualTransformation(),
-                                trailingIcon = {
-                                    IconButton(onClick = { showSecret = !showSecret }) {
-                                        Icon(
-                                            if (showSecret) Icons.Filled.VisibilityOff
-                                            else Icons.Filled.Visibility,
-                                            contentDescription = "Toggle visibility",
-                                        )
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth(),
+                            SecretField(
+                                label = "API key",
+                                state = viewModel.apiKey,
+                                visible = showSecret,
+                                onToggleVisible = { showSecret = !showSecret },
                             )
                             Text(
                                 "Sent as the x-api-key header. Generate a key in LubeLogger under " +
@@ -175,29 +164,17 @@ fun ServerInfoScreen(
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
                             )
-                            OutlinedTextField(
-                                value = form.basicPassword,
-                                onValueChange = { v -> viewModel.update { it.copy(basicPassword = v) } },
-                                label = { Text("Password") },
-                                singleLine = true,
-                                visualTransformation = if (showSecret) VisualTransformation.None
-                                else PasswordVisualTransformation(),
-                                trailingIcon = {
-                                    IconButton(onClick = { showSecret = !showSecret }) {
-                                        Icon(
-                                            if (showSecret) Icons.Filled.VisibilityOff
-                                            else Icons.Filled.Visibility,
-                                            contentDescription = "Toggle visibility",
-                                        )
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth(),
+                            SecretField(
+                                label = "Password",
+                                state = viewModel.basicPassword,
+                                visible = showSecret,
+                                onToggleVisible = { showSecret = !showSecret },
                             )
                         }
 
                         Button(
                             onClick = { viewModel.saveAndTest() },
-                            enabled = form.isConfigured,
+                            enabled = viewModel.withSecrets(form).isConfigured,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text("Save & test connection")
@@ -277,6 +254,30 @@ fun ServerInfoScreen(
             }
         }
     }
+}
+
+/** A field for an API key or password, hidden unless [visible]. */
+@Composable
+private fun SecretField(
+    label: String,
+    state: TextFieldState,
+    visible: Boolean,
+    onToggleVisible: () -> Unit,
+) {
+    OutlinedSecureTextField(
+        state = state,
+        label = { Text(label) },
+        textObfuscationMode = if (visible) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
+        trailingIcon = {
+            IconButton(onClick = onToggleVisible) {
+                Icon(
+                    if (visible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                    contentDescription = "Toggle visibility",
+                )
+            }
+        },
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
 
 @Composable
