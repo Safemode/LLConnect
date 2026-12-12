@@ -98,7 +98,7 @@ fun QueueScreen(
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
             title = { Text("Discard queued entry?") },
-            text = { Text("This removes the entry and its scanned attachments without uploading them. This cannot be undone.") },
+            text = { Text("This removes the entry and its attachments without uploading them. This cannot be undone.") },
             confirmButton = {
                 TextButton(onClick = {
                     viewModel.remove(entry.id)

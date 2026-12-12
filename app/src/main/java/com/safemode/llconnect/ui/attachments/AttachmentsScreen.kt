@@ -4,7 +4,6 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -65,21 +64,14 @@ import com.safemode.llconnect.ui.common.EmptyState
 import com.safemode.llconnect.ui.common.ErrorState
 import com.safemode.llconnect.ui.common.LoadingState
 import com.safemode.llconnect.ui.common.UiState
+import com.safemode.llconnect.ui.common.UploadMimeTypes
+import com.safemode.llconnect.ui.common.copyPickedFile
 import com.safemode.llconnect.ui.records.recordAreaFromName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-
-private val AcceptedMimeTypes = arrayOf(
-    "image/png",
-    "image/jpeg",
-    "application/pdf",
-    "application/vnd.ms-excel",
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-)
 
 @Suppress("UNCHECKED_CAST")
 private fun attachmentsFactory(vehicleId: String, areaName: String, recordId: String) =
@@ -122,9 +114,9 @@ fun AttachmentsScreen(
     ) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
-                val loaded = withContext(Dispatchers.IO) { copyToCache(context, uri) }
-                if (loaded != null) {
-                    viewModel.addUploaded(loaded.file, loaded.name, loaded.mime)
+                val picked = withContext(Dispatchers.IO) { copyPickedFile(context, uri) }
+                if (picked != null) {
+                    viewModel.addUploaded(picked.file, picked.name, picked.mimeType)
                 } else {
                     snackbarHostState.showSnackbar("Could not read the selected file.")
                 }
@@ -149,7 +141,7 @@ fun AttachmentsScreen(
                 ExtendedFloatingActionButton(
                     text = { Text("Add") },
                     icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                    onClick = { picker.launch(AcceptedMimeTypes) },
+                    onClick = { picker.launch(UploadMimeTypes) },
                 )
             }
         },
@@ -277,37 +269,6 @@ private fun AttachmentCard(
             }
         }
     }
-}
-
-private class LoadedFile(val file: File, val name: String, val mime: String?)
-
-/**
- * Copies the picked document into the cache so it can be streamed to the server; reading it into
- * memory instead would crash on a large PDF or video.
- */
-private fun copyToCache(context: Context, uri: Uri): LoadedFile? = try {
-    val resolver = context.contentResolver
-    var name = "upload"
-    resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-        if (c.moveToFirst()) {
-            val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (idx >= 0) c.getString(idx)?.let { name = it }
-        }
-    }
-    val mime = resolver.getType(uri)
-    val dir = File(context.cacheDir, "attachment-uploads").apply { mkdirs() }
-    val file = File.createTempFile("upload", null, dir)
-    val copied = resolver.openInputStream(uri)?.use { input ->
-        file.outputStream().use { input.copyTo(it) }
-    }
-    if (copied == null) {
-        file.delete()
-        null
-    } else {
-        LoadedFile(file, name, mime)
-    }
-} catch (e: Exception) {
-    null
 }
 
 /** Downloads the attachment to the cache and opens it with an external viewer. */

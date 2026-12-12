@@ -1,5 +1,7 @@
 package com.safemode.llconnect.ui.records
 
+import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.safemode.llconnect.Graph
@@ -18,6 +20,10 @@ import com.safemode.llconnect.data.remote.models.PlanRecordRequest
 import com.safemode.llconnect.data.remote.models.ReminderRecordRequest
 import com.safemode.llconnect.data.remote.models.SupplyRecordRequest
 import com.safemode.llconnect.data.remote.models.TaxRecordRequest
+import com.safemode.llconnect.ui.common.copyPickedFile
+import com.safemode.llconnect.ui.common.uploadExtension
+import com.safemode.llconnect.ui.common.uploadMimeType
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,11 +31,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 
 /**
- * Runs the record form's server work: saving, deleting, and uploading a scanned receipt.
+ * Runs the record form's server work: saving, deleting, and uploading a scanned or picked receipt.
  *
  * The form's fields stay in the composable (rememberSaveable); this only owns the work in flight,
  * so it keeps going when the screen is recreated by a rotation or theme change. In the
@@ -41,7 +48,7 @@ import java.io.IOException
  */
 class RecordFormViewModel : ViewModel() {
 
-    enum class Work { SAVING, DELETING, UPLOADING_SCAN }
+    enum class Work { SAVING, DELETING, UPLOADING_SCAN, UPLOADING_FILE }
 
     sealed interface Outcome {
         /** The record was saved, queued ([queued]), or deleted: the form should close. */
@@ -49,13 +56,13 @@ class RecordFormViewModel : ViewModel() {
 
         data class Failed(val message: String) : Outcome
 
-        /** A scan was uploaded and should be attached to the record. */
-        data class ScanUploaded(val attachment: FileAttachment) : Outcome
+        /** A receipt was uploaded and should be attached to the record. */
+        data class ReceiptUploaded(val attachment: FileAttachment) : Outcome
 
-        /** A scan couldn't be uploaded now and was staged on the device to go up later. */
-        data class ScanStaged(val attachment: QueuedAttachment) : Outcome
+        /** A receipt couldn't be uploaded now and was staged on the device to go up later. */
+        data class ReceiptStaged(val attachment: QueuedAttachment) : Outcome
 
-        /** A staged scan was uploaded while saving an edit; it moves from pending to attached. */
+        /** A staged receipt was uploaded while saving an edit; it moves from pending to attached. */
         data class StagedUploaded(val staged: QueuedAttachment, val attachment: FileAttachment) : Outcome
     }
 
@@ -89,26 +96,63 @@ class RecordFormViewModel : ViewModel() {
             emit(Outcome.Failed("Couldn't read the scanned image."))
             return@launchWork
         }
-        try {
-            // The file is streamed or moved, never read into memory, so a full-quality scan can't
-            // exhaust memory here.
-            if (Graph.serverStatus.isReachable()) {
-                Graph.repository.uploadDocument(file, name, mimeType).fold(
-                    onSuccess = {
-                        emit(Outcome.ScanUploaded(it))
-                        runCatching { file.delete() }
-                    },
-                    onFailure = {
-                        // Likely just lost the server - stage it locally so it uploads with the
-                        // record once it flushes from the queue.
-                        emit(Outcome.ScanStaged(Graph.offlineQueue.stageImageFile(file, name, mimeType)))
-                    },
-                )
-            } else {
-                emit(Outcome.ScanStaged(Graph.offlineQueue.stageImageFile(file, name, mimeType)))
+        uploadOrStage(file, name, mimeType, stageIfRejected = true)
+    }
+
+    /**
+     * Attaches a file the user picked from the device. It's named like a scanned receipt, from the
+     * record's own fields, but uploaded as it is, without the scan's cropping or compression.
+     */
+    fun uploadPicked(
+        context: Context,
+        uri: Uri,
+        area: RecordArea,
+        date: String,
+        odometer: String,
+        taken: Set<String>,
+    ) {
+        val appContext = context.applicationContext
+        launchWork(Work.UPLOADING_FILE) {
+            val picked = withContext(Dispatchers.IO) { copyPickedFile(appContext, uri) }
+            if (picked == null) {
+                emit(Outcome.Failed("Couldn't read the selected file."))
+                return@launchWork
             }
+            val extension = uploadExtension(picked.name, picked.mimeType)
+            if (extension == null) {
+                picked.file.delete()
+                emit(Outcome.Failed("That file type isn't supported."))
+                return@launchWork
+            }
+            val name = receiptFileName(date, area, odometer, taken, extension)
+            uploadOrStage(picked.file, name, uploadMimeType(extension), stageIfRejected = false)
+        }
+    }
+
+    /**
+     * Uploads [file], or stages it on the device to go up with the record when the server is away.
+     * [stageIfRejected] also stages it when the server is there but refused it: a scan exists
+     * nowhere else, while a picked file can be picked again, so that failure is shown instead.
+     * The file is streamed or moved, never read into memory, so a large one can't exhaust it.
+     */
+    private suspend fun uploadOrStage(file: File, name: String, mimeType: String, stageIfRejected: Boolean) {
+        try {
+            if (Graph.serverStatus.isReachable()) {
+                val uploaded = Graph.repository.uploadDocument(file, name, mimeType)
+                uploaded.onSuccess {
+                    emit(Outcome.ReceiptUploaded(it))
+                    runCatching { file.delete() }
+                    return
+                }
+                if (Graph.serverStatus.isReachable() && !stageIfRejected) {
+                    runCatching { file.delete() }
+                    emit(Outcome.Failed("Couldn't upload the file: ${uploaded.exceptionOrNull()?.message}"))
+                    return
+                }
+            }
+            emit(Outcome.ReceiptStaged(Graph.offlineQueue.stageImageFile(file, name, mimeType)))
         } catch (e: IOException) {
-            emit(Outcome.Failed("Couldn't keep the scanned image: ${e.message}"))
+            emit(Outcome.Failed("Couldn't keep the receipt on the device: ${e.message}"))
         }
     }
 
@@ -133,7 +177,7 @@ class RecordFormViewModel : ViewModel() {
             val uploaded = if (file != null && file.exists()) {
                 Graph.repository.uploadDocument(file, staged.fileName, staged.mimeType)
             } else {
-                Result.failure(IllegalStateException("The scanned image is missing."))
+                Result.failure(IllegalStateException("The receipt file is missing."))
             }
             uploaded.fold(
                 onSuccess = {
@@ -142,7 +186,7 @@ class RecordFormViewModel : ViewModel() {
                     Graph.offlineQueue.discardStaged(staged)
                 },
                 onFailure = {
-                    emit(Outcome.Failed("Couldn't upload the scanned receipt: ${it.message}"))
+                    emit(Outcome.Failed("Couldn't upload the receipt: ${it.message}"))
                     return@launchWork
                 },
             )

@@ -11,6 +11,7 @@ import org.opencv.core.MatOfPoint
 import org.opencv.core.MatOfPoint2f
 import org.opencv.core.Point
 import org.opencv.core.Size
+import org.opencv.geometry.Geometry
 import org.opencv.imgproc.Imgproc
 import kotlin.math.acos
 import kotlin.math.hypot
@@ -234,7 +235,7 @@ object DocumentDetector {
         for (contour in contours) {
             try {
                 // Cheap size check first; most contours are text and texture.
-                if (Imgproc.boundingRect(contour).area() < minArea) continue
+                if (Geometry.boundingRect(contour).area() < minArea) continue
                 fitQuad(pass, contour, solid, edgeMap)?.let(out::add)
             } finally {
                 contour.release()
@@ -252,10 +253,10 @@ object DocumentDetector {
         val frameArea = width.toDouble() * height
         val points = contour.toArray()
         val hullIndices = MatOfInt()
-        Imgproc.convexHull(contour, hullIndices)
+        Geometry.convexHull(contour, hullIndices)
         val hull = MatOfPoint2f(*hullIndices.toArray().map { points[it] }.toTypedArray())
         hullIndices.release()
-        val bounds = Imgproc.boundingRect(contour)
+        val bounds = Geometry.boundingRect(contour)
         fun reject(reason: String): Candidate? {
             trace?.invoke(
                 "%s at (%d,%d %dx%d): %s".format(pass, bounds.x, bounds.y, bounds.width, bounds.height, reason),
@@ -263,17 +264,17 @@ object DocumentDetector {
             return null
         }
         try {
-            val hullArea = Imgproc.contourArea(hull)
+            val hullArea = Geometry.contourArea(hull)
             if (hullArea < MIN_AREA_FRACTION * frameArea) {
                 return reject("too small (%.1f%% of frame)".format(100 * hullArea / frameArea))
             }
 
             // Simplify progressively harder until exactly four corners remain.
-            val perimeter = Imgproc.arcLength(hull, true)
+            val perimeter = Geometry.arcLength(hull, true)
             var corners: Array<Point>? = null
             val approx = MatOfPoint2f()
             for (epsilon in APPROX_EPSILONS) {
-                Imgproc.approxPolyDP(hull, approx, epsilon * perimeter, true)
+                Geometry.approxPolyDP(hull, approx, epsilon * perimeter, true)
                 if (approx.total() == 4L) {
                     corners = approx.toArray()
                     break
@@ -284,7 +285,7 @@ object DocumentDetector {
             // only if the shape fills it closely (see MIN_FILL_RECT below).
             val fromRect = corners == null
             if (corners == null) {
-                corners = arrayOfNulls<Point>(4).also { Imgproc.minAreaRect(hull).points(it) }
+                corners = arrayOfNulls<Point>(4).also { Geometry.minAreaRect(hull).points(it) }
                     .requireNoNulls()
             }
             corners = corners.map {
@@ -292,7 +293,7 @@ object DocumentDetector {
             }.toTypedArray()
 
             val quadMat = MatOfPoint2f(*corners)
-            val quadArea = Imgproc.contourArea(quadMat)
+            val quadArea = Geometry.contourArea(quadMat)
             quadMat.release()
             val areaPct = 100 * quadArea / frameArea
             if (quadArea < MIN_AREA_FRACTION * frameArea) return reject("quad too small (%.1f%%)".format(areaPct))
@@ -305,13 +306,13 @@ object DocumentDetector {
             // How much of the quad the shape actually fills; low means it isn't rectangular. A
             // filled mask is judged by its real area, so a lumpy region (paper merged with the
             // surface beside it) scores low even if its hull happens to look rectangular.
-            val shapeArea = if (solid) Imgproc.contourArea(contour) else hullArea
+            val shapeArea = if (solid) Geometry.contourArea(contour) else hullArea
             val fill = (shapeArea / quadArea).coerceAtMost(1.0)
             if (fill < if (fromRect) MIN_FILL_RECT else MIN_FILL) {
                 return reject("not rectangular (fill %.2f%s)".format(fill, if (fromRect) ", rect fallback" else ""))
             }
             val convexMat = MatOfPoint(*corners)
-            val convex = Imgproc.isContourConvex(convexMat)
+            val convex = Geometry.isContourConvex(convexMat)
             convexMat.release()
             if (!convex) return reject("not convex")
             if (!hasSaneCorners(corners, maxOf(width, height))) return reject("skewed corners or tiny side")
@@ -455,7 +456,7 @@ object DocumentDetector {
             Point(outW - 1.0, outH - 1.0),
             Point(0.0, outH - 1.0),
         )
-        val transform = Imgproc.getPerspectiveTransform(srcPts, dstPts)
+        val transform = Geometry.getPerspectiveTransform(srcPts, dstPts)
         val dst = Mat()
         Imgproc.warpPerspective(rgba, dst, transform, Size(outW.toDouble(), outH.toDouble()))
 
