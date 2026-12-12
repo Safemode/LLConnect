@@ -116,6 +116,12 @@ class ServerViewModel : ViewModel() {
         val reachable = withContext(Dispatchers.IO) { Graph.apiProvider.probeReachable() }
         Graph.serverStatus.report(reachable)
         val who = repository.whoAmI()
+        // With the server away, whoAmI is answered from the offline cache, which says nothing about
+        // whether this connection works. Checked after the call too, in case it was lost in between.
+        if (!reachable || !Graph.serverStatus.isReachable()) {
+            _state.value = UiState.Error("Server unreachable. Check your connection and server address.")
+            return
+        }
         if (who.isFailure) {
             _state.value = UiState.Error(who.exceptionOrNull()?.message ?: "Failed to reach server.")
             return
