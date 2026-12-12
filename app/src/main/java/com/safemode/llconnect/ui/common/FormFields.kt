@@ -21,7 +21,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import com.safemode.llconnect.data.DateParsing
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
@@ -71,7 +73,10 @@ fun DropdownField(
     }
 }
 
-/** Read-only field that opens a Material date picker; emits ISO yyyy-MM-dd. */
+/**
+ * Read-only field that opens a Material date picker; emits ISO yyyy-MM-dd. The picker opens on the
+ * field's own date, or today when it has none.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DateField(
@@ -100,7 +105,11 @@ fun DateField(
     }
 
     if (showPicker) {
-        val state = rememberDatePickerState()
+        val state = rememberDatePickerState(
+            // The picker works in UTC midnights, whatever the device's time zone.
+            initialSelectedDateMillis = initialPickerDate(value, LocalDate.now())
+                .atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+        )
         DatePickerDialog(
             onDismissRequest = { showPicker = false },
             confirmButton = {
@@ -123,6 +132,13 @@ fun DateField(
         }
     }
 }
+
+/**
+ * The date a picker should open on: the one in [value], or [today] when it's blank, unreadable, or
+ * outside the years the picker offers (a server may send 0001-01-01 for "no date").
+ */
+internal fun initialPickerDate(value: String, today: LocalDate): LocalDate =
+    DateParsing.parse(value)?.takeIf { it.year in 1900..2100 } ?: today
 
 private fun Modifier.clickableNoRipple(onClick: () -> Unit): Modifier =
     this.clickable(
