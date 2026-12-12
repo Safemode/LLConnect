@@ -301,7 +301,7 @@ fun RecordFormScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("$verb ${area.label.lowercase().trimEnd('s')} record") },
+                title = { Text("$verb ${area.singular.lowercase()} record") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")

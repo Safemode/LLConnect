@@ -103,7 +103,7 @@ fun RecordsScreen(
                 is UiState.Success -> if (s.data.isEmpty()) {
                     EmptyState(
                         icon = Icons.Filled.Inbox,
-                        title = "No ${viewModel.area.label.lowercase()} records",
+                        title = "No ${viewModel.area.singular.lowercase()} records",
                         message = if (viewModel.area.supportsAdd) "Tap Add to create one." else null,
                     )
                 } else {

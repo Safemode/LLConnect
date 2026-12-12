@@ -114,7 +114,7 @@ fun ErrorState(
 @Composable
 fun UnavailableAreasNotice(areas: List<RecordArea>, modifier: Modifier = Modifier) {
     if (areas.isEmpty()) return
-    val labels = areas.map { it.label }
+    val labels = areas.map { it.singular }
     val joined = if (labels.size == 1) labels[0] else labels.dropLast(1).joinToString(", ") + " and " + labels.last()
     Text(
         text = "Couldn't load $joined records, so they're missing here. Pull to refresh to try again.",

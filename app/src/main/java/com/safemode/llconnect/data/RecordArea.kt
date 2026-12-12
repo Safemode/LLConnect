@@ -3,21 +3,23 @@ package com.safemode.llconnect.data
 /** The per-vehicle record areas exposed by LubeLogger. */
 enum class RecordArea(
     val label: String,
+    /** Names a single record, as in "Add tax record"; [label] is the plural section name. */
+    val singular: String,
     val supportsAdd: Boolean,
     /** Whether records in this area carry file attachments. */
     val supportsAttachments: Boolean,
 ) {
-    SERVICE("Service", true, true),
-    REPAIR("Repairs", true, true),
-    UPGRADE("Upgrades", true, true),
-    GAS("Fuel", true, true),
-    ODOMETER("Odometer", true, true),
-    TAX("Taxes", true, true),
-    PLAN("Planner", true, true),
-    SUPPLY("Supplies", true, true),
-    REMINDER("Reminders", true, false),
-    EQUIPMENT("Equipment", true, true),
-    NOTE("Notes", true, true),
+    SERVICE("Service", "Service", true, true),
+    REPAIR("Repairs", "Repair", true, true),
+    UPGRADE("Upgrades", "Upgrade", true, true),
+    GAS("Fuel", "Fuel", true, true),
+    ODOMETER("Odometer", "Odometer", true, true),
+    TAX("Taxes", "Tax", true, true),
+    PLAN("Planner", "Planner", true, true),
+    SUPPLY("Supplies", "Supply", true, true),
+    REMINDER("Reminders", "Reminder", true, false),
+    EQUIPMENT("Equipment", "Equipment", true, true),
+    NOTE("Notes", "Note", true, true),
 }
 
 /** Lightweight per-area summary shown on the vehicle dashboard tiles. */
