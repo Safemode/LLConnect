@@ -94,6 +94,11 @@ details - `date_recordtype_odometer_receipt.jpg` when an odometer reading is pre
 and processing are entirely on-device, with no Google Play Services dependency. (Bundling the
 OpenCV native libraries makes the APK noticeably larger than earlier releases.)
 
+Next to it, **Choose file** attaches an existing file from the device instead: a PNG or JPEG
+image, PDF, Excel, or Word document. It is named the same way but uploaded unchanged. Like a
+scan, a file added while the server is unreachable is kept on the device and uploaded with the
+record.
+
 ### Vehicle dashboard
 
 Opening a vehicle shows a dashboard with a hero-image header (loaded through the

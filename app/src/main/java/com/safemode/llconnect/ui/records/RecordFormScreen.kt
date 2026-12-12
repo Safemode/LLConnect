@@ -2,9 +2,12 @@ package com.safemode.llconnect.ui.records
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,6 +24,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -48,6 +52,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -63,6 +68,7 @@ import com.safemode.llconnect.ui.common.DropdownField
 import com.safemode.llconnect.ui.common.FileAttachmentListSaver
 import com.safemode.llconnect.ui.common.NullableExtraFieldListSaver
 import com.safemode.llconnect.ui.common.QueuedAttachmentListSaver
+import com.safemode.llconnect.ui.common.UploadMimeTypes
 import com.safemode.llconnect.ui.scan.ScanReceiptScreen
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -101,6 +107,7 @@ fun RecordFormScreen(
     val submitting = work == RecordFormViewModel.Work.SAVING
     val deleting = work == RecordFormViewModel.Work.DELETING
     val scanUploading = work == RecordFormViewModel.Work.UPLOADING_SCAN
+    val fileUploading = work == RecordFormViewModel.Work.UPLOADING_FILE
     val busy = work != null
     var date by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
     var odometer by rememberSaveable { mutableStateOf("") }
@@ -216,8 +223,8 @@ fun RecordFormScreen(
                     currentOnBack()
                 }
                 is RecordFormViewModel.Outcome.Failed -> error = outcome.message
-                is RecordFormViewModel.Outcome.ScanUploaded -> attachments = attachments + outcome.attachment
-                is RecordFormViewModel.Outcome.ScanStaged -> pendingImages = pendingImages + outcome.attachment
+                is RecordFormViewModel.Outcome.ReceiptUploaded -> attachments = attachments + outcome.attachment
+                is RecordFormViewModel.Outcome.ReceiptStaged -> pendingImages = pendingImages + outcome.attachment
                 is RecordFormViewModel.Outcome.StagedUploaded -> {
                     attachments = attachments + outcome.attachment
                     pendingImages = pendingImages - outcome.staged
@@ -258,6 +265,19 @@ fun RecordFormScreen(
     val showGas = area == RecordArea.GAS
     val verb = if (isEdit) "Edit" else "Add"
 
+    // Names already used on this record, so another receipt gets a distinct one.
+    fun takenNames(): Set<String> =
+        (attachments.mapNotNull { it.name } + pendingImages.map { it.fileName })
+            .map { it.lowercase() }.toSet()
+
+    // Registered before the scanner's early return, so it's always there to receive a result.
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            error = null
+            formViewModel.uploadPicked(context, uri, area, date, odometer, takenNames())
+        }
+    }
+
     // The receipt scanner renders in place (not as a separate destination) so the form stays in
     // composition and the entered field values are preserved while scanning.
     if (scanning) {
@@ -272,9 +292,7 @@ fun RecordFormScreen(
                 // compressed, png when full quality); mirror it in the upload.
                 val ext = path.substringAfterLast('.', "jpg").lowercase()
                 val mime = if (ext == "png") "image/png" else "image/jpeg"
-                val taken = (attachments.mapNotNull { it.name } + pendingImages.map { it.fileName })
-                    .map { it.lowercase() }.toSet()
-                formViewModel.uploadScan(path, receiptFileName(date, area, odometer, taken, ext), mime)
+                formViewModel.uploadScan(path, receiptFileName(date, area, odometer, takenNames(), ext), mime)
             },
         )
         return
@@ -480,14 +498,16 @@ fun RecordFormScreen(
                 )
             }
 
-            // Receipt/document scanning, available on any area that carries attachments.
+            // Receipts, scanned or picked from the device, on any area that carries attachments.
             if (area.supportsAttachments) {
                 ReceiptSection(
                     attachments = attachments,
                     pending = pendingImages,
-                    uploading = scanUploading,
+                    scanUploading = scanUploading,
+                    fileUploading = fileUploading,
+                    enabled = !busy,
                     onScan = { scanning = true },
-                    scanEnabled = !busy,
+                    onChooseFile = { filePicker.launch(UploadMimeTypes) },
                     onRemove = { file -> attachments = attachments - file },
                     onRemovePending = { p ->
                         pendingImages = pendingImages - p
@@ -625,31 +645,40 @@ private fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
 }
 
 /**
- * "Scan receipt" control plus the list of attachments on this record, each removable. The scan
- * launches the OpenCV document scanner; the resulting image is uploaded and added to [attachments].
+ * "Scan receipt" and "Choose file" controls plus the list of attachments on this record, each
+ * removable. The scan launches the OpenCV document scanner, the file button the system file
+ * picker; the resulting image or document is uploaded and added to [attachments].
  */
 @Composable
 private fun ReceiptSection(
     attachments: List<FileAttachment>,
     pending: List<QueuedAttachment>,
-    uploading: Boolean,
-    scanEnabled: Boolean,
+    scanUploading: Boolean,
+    fileUploading: Boolean,
+    enabled: Boolean,
     onScan: () -> Unit,
+    onChooseFile: () -> Unit,
     onRemove: (FileAttachment) -> Unit,
     onRemovePending: (QueuedAttachment) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        OutlinedButton(
-            onClick = onScan,
-            enabled = scanEnabled,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            if (uploading) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp))
-            } else {
-                Icon(Icons.Filled.DocumentScanner, contentDescription = null)
-                Text("  Scan receipt")
-            }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ReceiptButton(
+                icon = Icons.Filled.DocumentScanner,
+                label = "Scan receipt",
+                uploading = scanUploading,
+                enabled = enabled,
+                onClick = onScan,
+                modifier = Modifier.weight(1f),
+            )
+            ReceiptButton(
+                icon = Icons.Filled.UploadFile,
+                label = "Choose file",
+                uploading = fileUploading,
+                enabled = enabled,
+                onClick = onChooseFile,
+                modifier = Modifier.weight(1f),
+            )
         }
         attachments.forEach { file ->
             AttachmentRow(
@@ -658,7 +687,7 @@ private fun ReceiptSection(
                 onRemove = { onRemove(file) },
             )
         }
-        // Receipts scanned while offline: not yet uploaded, shown so the user knows they'll go up
+        // Receipts added while offline: not yet uploaded, shown so the user knows they'll go up
         // with the record once it flushes from the queue.
         pending.forEach { p ->
             AttachmentRow(
@@ -666,6 +695,30 @@ private fun ReceiptSection(
                 caption = "Pending upload",
                 onRemove = { onRemovePending(p) },
             )
+        }
+    }
+}
+
+@Composable
+private fun ReceiptButton(
+    icon: ImageVector,
+    label: String,
+    uploading: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        modifier = modifier,
+    ) {
+        if (uploading) {
+            CircularProgressIndicator(modifier = Modifier.size(18.dp))
+        } else {
+            Icon(icon, contentDescription = null)
+            Text(label, modifier = Modifier.padding(start = 8.dp))
         }
     }
 }
@@ -699,16 +752,16 @@ private fun AttachmentRow(name: String, caption: String?, onRemove: () -> Unit) 
 }
 
 /**
- * Builds the scanned receipt's filename from the record's own fields:
+ * Builds a scanned or picked receipt's filename from the record's own fields:
  * `date_recordtype_odometer_receipt.jpg` when an odometer reading is present (e.g.
  * 2026-10-02_service_22148_receipt.jpg), or `date_recordtype_receipt.jpg` when it isn't (e.g. a
- * scan taken before the form is filled in). The date falls back to today when the field is blank.
+ * receipt added before the form is filled in). The date falls back to today when the field is blank.
  *
- * When a record already carries an attachment with that name - multiple receipts scanned onto the
+ * When a record already carries an attachment with that name - multiple receipts added to the
  * same record share every field above - a numeric suffix is appended (`..._receipt_2.jpg`,
  * `..._receipt_3.jpg`, ...) so each upload keeps a distinct name instead of colliding.
  */
-private fun receiptFileName(
+internal fun receiptFileName(
     date: String,
     area: RecordArea,
     odometer: String,
